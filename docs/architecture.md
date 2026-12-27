@@ -1,24 +1,24 @@
 ---
 description: How the Suhina bot works - the request flow, the three crates, how it signs in to GitHub, what it stores, and why
-read_when: architecture, how does the bot work, interaction flow, deferred answer, dispatcher, new command, GitHub App token, JWT, WebCrypto, Durable Object, state, claim, alarm, replay, timestamp, guild, home server, body size, webhook, bug report, /bug, /track, review card, clean-room, screenshots, roles
+read_when: architecture, how does the bot work, interaction flow, deferred answer, dispatcher, new command, GitHub App token, JWT, WebCrypto, Durable Object, state, claim, alarm, replay, timestamp, guild, home server, body size, webhook, reminder, /remind, reminders on a date, bug report, /bug, /track, review card, clean-room, screenshots, roles
 type: system
 status: current
-last_verified: 2026-10-17
+last_verified: 2026-12-27
 covers: crates/core, crates/worker, crates/register
 ---
 
 # Architecture
 
-The bot is a Cloudflare Worker written in Rust. Discord calls it over HTTP for each command; between
-commands nothing runs, and it never reads messages on its own. It writes to GitHub as the App
-`suhina-bot` (`suhina-bot[bot]`).
+The bot is a Cloudflare Worker written in Rust. Discord calls it over HTTP for each command;
+between commands only the alarm that sends due reminders runs, and it never reads messages on its
+own. It writes to GitHub as the App `suhina-bot` (`suhina-bot[bot]`).
 
 ## Crates
 
 | Crate | Layer | What it holds |
 |---|---|---|
-| `suhina-bot-core` | logic | Everything that needs no network: Discord's signature check (`verify`), reading interactions (`interaction`), who may do what (`access`), the dispatcher and the commands (`commands`), the `/bug` form (`bug`), the review card (`review`), forum tags (`forum`), message bodies (`reply`), the App JWT, key format and board (`github`), webhook signatures (`webhook`), the nightly release (`nightly`). Builds and tests on any machine. |
-| `suhina-bot-worker` | Cloudflare | Routes, the network (Discord with `discord_api`, GitHub with `github`), the flows that string them together (`bug`, `track`), settings (`settings`), size-limited bodies (`body`), the `BotState` Durable Object and its client (`store`). As thin as it can be. |
+| `suhina-bot-core` | logic | Everything that needs no network: Discord's signature check (`verify`), reading interactions (`interaction`), who may do what (`access`), the dispatcher and the commands (`commands`), the `/bug` form (`bug`), the review card (`review`), reminders and their dates (`reminder`, `date`), forum tags (`forum`), message bodies (`reply`), the App JWT, key format and board (`github`), webhook signatures (`webhook`), the nightly release (`nightly`). Builds and tests on any machine. |
+| `suhina-bot-worker` | Cloudflare | Routes, the network (Discord with `discord_api`, GitHub with `github`), the flows that string them together (`bug`, `track`, `remind`), settings (`settings`), size-limited bodies (`body`), the `BotState` Durable Object and its client (`store`). As thin as it can be. |
 | `suhina-bot-register` | tool | Registers the commands with Discord and writes `docs/commands.md`. |
 
 The rule: a decision goes in core, with a test; the worker only carries data in and out. Core
@@ -48,9 +48,9 @@ worker answers "thinking…" and finishes in `ctx.wait_until`, then edits that a
 interaction's token is the credential for the edit and lasts 15 minutes; no bot token is needed. A
 failed job is logged and the user sees a short apology.
 
-Every message is sent with `allowed_mentions: {"parse": []}` (`reply`), so text from GitHub or
-from a user can never ping anyone. Text is cut to Discord's limits there too, and an issue is
-always named as a masked link, `[#612](<url>)`.
+Every message is sent with `allowed_mentions: {"parse": []}` (`reply`), so text from GitHub or from
+a user can never ping anyone. A due reminder also allows one user, the person who set it. Text is
+cut to Discord's limits there too, and an issue is always named as a masked link, `[#612](<url>)`.
 
 **A signed request is good once.** Discord signs the timestamp with the body; a request older than
 five minutes is refused, and each interaction id is claimed (step 4) before anything happens, so a
@@ -101,6 +101,30 @@ Who may do what is `core::access`: staff roles (`STAFF_ROLE_IDS`) track reports,
 draft lives 15 minutes under a random key that the card's buttons carry (`track:<action>:<key>`),
 and only the moderator who opened it may use them.
 
+## Reminders
+
+`/remind add` posts a message in a channel on a date: in the channel it is used in, or the one
+given. Staff set reminders; each sees and cancels their own, triagers everyone's.
+
+```
+/remind add ──▶ Job::Remind ──▶ core::reminder::read ──▶ with `pr`: GET /issues/{number}
+        ──▶ Request::plan (the moment) ──▶ store reminder:<id> with due_at ──▶ announced in the
+        channel ──▶ the answer, with the id
+BotState::alarm ──▶ every reminder that is due: posted, then deleted
+```
+
+- **The date** is `date`, or else the one coming date the pull request (or issue) names: in its
+  title, and if there is none, in its description. `2027-01-17`, `17.1.2027`, `January 17, 2027`
+  and `17 January 2027` are read. With none or several the bot asks for `date` and guesses
+  nothing. A later edit of the pull request does not move the reminder.
+- **Times** are Finland's, 09:00 unless given. Discord shows them in each reader's own time zone.
+- **Where**: only a channel its user may write in, so the bot's rights are never lent to anyone.
+  The announcement proves that the bot can write there too; if it cannot, nothing is set.
+- **Sending**: a reminder is deleted only once Discord has taken it. After a failure it is tried
+  again in 5 minutes, then at doubling intervals up to 6 hours, until it is sent or cancelled;
+  `/remind list` marks it. The message's nonce (the reminder's id) makes Discord drop a second
+  copy if the alarm runs twice.
+
 ## Adding a command
 
 1. In `crates/core/src/commands.rs`, a module with its `definition()` (Discord's JSON) and its
@@ -132,15 +156,17 @@ the `rsa` crate has an advisory without a fix (RUSTSEC-2023-0071) that `cargo de
 
 | Where | What | Why there |
 |---|---|---|
-| Durable Object `STATE` (`BotState`) | the GitHub installation token (`github-token`, 50 minutes), `/help`'s answer (`help-text`, 5 minutes), interactions seen (`interaction:<id>`, 15 minutes), review drafts (`draft:<key>`, 15 minutes), issues being created (`creating:<post or key>`, 15 minutes), the issue each post became (`tracked:<thread>`), `/bug`'s one-a-minute limit (`bug-rate:<user>`); later account links and pending claims | one instance, strongly consistent: a GitHub webhook that arrives at another location still finds the claim it answers, and a claim is decided in one place. It needs no ID in the configuration. |
+| Durable Object `STATE` (`BotState`) | the GitHub installation token (`github-token`, 50 minutes), `/help`'s answer (`help-text`, 5 minutes), interactions seen (`interaction:<id>`, 15 minutes), review drafts (`draft:<key>`, 15 minutes), issues being created (`creating:<post or key>`, 15 minutes), the issue each post became (`tracked:<thread>`), `/bug`'s one-a-minute limit (`bug-rate:<user>`), waiting reminders (`reminder:<id>`, at most 100); later account links and pending claims | one instance, strongly consistent: a GitHub webhook that arrives at another location still finds the claim it answers, and a claim is decided in one place. It needs no ID in the configuration. |
 
-The Durable Object takes `/get`, `/put` (with `ttl_seconds`), `/claim` and `/delete`, as JSON on a
-made-up URL (`worker::store` is its client). `/claim` stores a value only if the key is free and
-answers 409 if it is taken: one call, and a Durable Object handles one request at a time with its
-storage calls holding others back (input gates), so two claims cannot both win. An expired value
-reads as missing, and an alarm set for the earliest expiry deletes every expired value, so a
-draft left on its card does not outlive its 15 minutes. A draft holds a report's text for that
-time; nothing else keeps message text, and no OAuth token is stored anywhere.
+The Durable Object takes `/get`, `/put` (with `ttl_seconds` or `due_at`), `/list` (by the start of
+the key), `/claim` and `/delete`, as JSON on a made-up URL (`worker::store` is its client).
+`/claim` stores a value only if the key is free and answers 409 if it is taken: one call, and a
+Durable Object handles one request at a time with its storage calls holding others back (input
+gates), so two claims cannot both win. An expired value reads as missing, and an alarm set for the
+earliest expiry or reminder deletes every expired value and sends the reminders that are due, so a
+draft left on its card does not outlive its 15 minutes. A draft holds a report's text for that time
+and a reminder its note until it is sent; nothing else keeps message text, and no OAuth token is
+stored anywhere.
 
 ## The webhook
 

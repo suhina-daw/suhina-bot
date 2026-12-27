@@ -16,7 +16,7 @@ use crate::discord_api::edit_original;
 use crate::github::GitHub;
 use crate::settings::Settings;
 use crate::store::Store;
-use crate::{body, bug, track};
+use crate::{body, bug, remind, track};
 
 /// How long an interaction id is remembered: longer than the freshness window, and as long as
 /// its token is valid.
@@ -128,6 +128,7 @@ fn job_name(job: &Job) -> &'static str {
         Job::TrackMessage(_) => "track message",
         Job::Card { .. } => "card",
         Job::CardEdit { .. } => "card edit",
+        Job::Remind { .. } => "remind",
     }
 }
 
@@ -173,5 +174,8 @@ async fn job_answer(env: &Env, interaction: &Interaction, job: &Job) -> Result<V
             let user = interaction.user_id().unwrap_or_default();
             track::card_edit(env, key, user, edit).await
         }
+        Job::Remind { access } => Ok(reply::edit_original(
+            &remind::answer(env, interaction, *access).await?,
+        )),
     }
 }

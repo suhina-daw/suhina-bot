@@ -19,3 +19,4 @@ Registered with Discord by `suhina-bot-register` (docs/operations.md › Registe
 | `/track` | `/track` | Moderators and contributors | Turn this bug-reports or feature-requests post into a GitHub issue, after a review |
 | Add as bug | Right-click a message › Apps › Add as bug | Moderators and contributors | Turn a message into a GitHub bug issue, after a review |
 | Add to backlog | Right-click a message › Apps › Add to backlog | Moderators and contributors | Turn a message into a GitHub feature request, after a review |
+| `/remind` | `/remind add date:… pr:… note:… channel:…`<br>`/remind list`<br>`/remind cancel id:…` | Moderators and contributors | Post a reminder in a channel on a date, given or read from a pull request |

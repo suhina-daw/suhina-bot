@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The bodies the bot sends to Discord. Every message carries `allowed_mentions: {parse: []}`,
-//! so text taken from GitHub or from a user can never ping anyone.
+//! so text taken from GitHub or from a user can never ping anyone. A reminder also names the
+//! person who set it, the only one it may notify (`reminder::Reminder::message`).
 
 use serde_json::{Value, json};
 

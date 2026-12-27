@@ -17,6 +17,7 @@ use crate::interaction::{
     APPLICATION_COMMAND, AUTOCOMPLETE, CHAT_INPUT, Interaction, MESSAGE, MESSAGE_COMPONENT,
     MODAL_SUBMIT, PING,
 };
+use crate::reminder;
 use crate::reply;
 use crate::review::{self, Draft, Edit, Kind};
 
@@ -49,11 +50,14 @@ pub enum Job {
     Card { action: review::Action, key: String },
     /// The submitted edit form of a review card.
     CardEdit { key: String, edit: Edit },
+    /// `/remind`: set, list or cancel a reminder; `reminder::read` says which.
+    Remind { access: Access },
 }
 
 /// The answer to anything the bot does not handle (yet).
 pub const UNKNOWN: &str = "Suhina does not know this command yet.";
 pub const STAFF_ONLY: &str = "Only moderators and contributors can turn reports into issues.";
+pub const REMIND_STAFF_ONLY: &str = "Only moderators and contributors can set reminders.";
 pub const SERVER_ONLY: &str = "This works in the Suhina server only.";
 
 pub fn route(interaction: &Interaction, access: Access) -> Action {
@@ -97,6 +101,15 @@ fn route_command(interaction: &Interaction, access: Access) -> Action {
                 None => private(UNKNOWN),
             }
         }
+        (CHAT_INPUT, Some(reminder::NAME)) if in_server => {
+            if !access.staff {
+                return private(REMIND_STAFF_ONLY);
+            }
+            Action::Defer {
+                ephemeral: true,
+                job: Job::Remind { access },
+            }
+        }
         (MESSAGE, Some(name @ (review::ADD_AS_BUG | review::ADD_TO_BACKLOG))) if in_server => {
             if !access.staff {
                 return private(STAFF_ONLY);
@@ -120,9 +133,16 @@ fn route_command(interaction: &Interaction, access: Access) -> Action {
                 job: Job::TrackMessage(Box::new(draft)),
             }
         }
-        (_, Some(bug::NAME | review::NAME | review::ADD_AS_BUG | review::ADD_TO_BACKLOG)) => {
-            private(SERVER_ONLY)
-        }
+        (
+            _,
+            Some(
+                bug::NAME
+                | review::NAME
+                | review::ADD_AS_BUG
+                | review::ADD_TO_BACKLOG
+                | reminder::NAME,
+            ),
+        ) => private(SERVER_ONLY),
         _ => private(UNKNOWN),
     }
 }
@@ -176,6 +196,7 @@ fn route_modal(interaction: &Interaction, access: Access) -> Action {
 pub fn definitions() -> Value {
     let mut all = vec![help::definition(), bug::definition()];
     all.extend(review::definitions());
+    all.push(reminder::definition());
     Value::Array(all)
 }
 
@@ -217,16 +238,7 @@ pub fn markdown(definitions: &Value) -> String {
         let usage = if kind == u64::from(crate::interaction::MESSAGE) {
             format!("Right-click a message › Apps › {name}")
         } else {
-            let options: Vec<String> = command
-                .get("options")
-                .and_then(Value::as_array)
-                .map(Vec::as_slice)
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|option| option.get("name").and_then(Value::as_str))
-                .map(|option| format!(" {option}:…"))
-                .collect();
-            format!("`/{name}{}`", options.concat())
+            usages(name, command).join("<br>")
         };
         let shown = if kind == u64::from(crate::interaction::MESSAGE) {
             name.to_owned()
@@ -236,6 +248,42 @@ pub fn markdown(definitions: &Value) -> String {
         out.push_str(&format!("| {shown} | {usage} | {who} | {description} |\n"));
     }
     out
+}
+
+/// How a slash command is typed, with its options: one line, or one for each subcommand.
+fn usages(name: &str, command: &Value) -> Vec<String> {
+    let options = |of: &Value| -> Vec<Value> {
+        of.get("options")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let name_of = |option: &Value| -> String {
+        option
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let typed = |of: &Value| -> String {
+        options(of)
+            .iter()
+            .map(|option| format!(" {}:…", name_of(option)))
+            .collect()
+    };
+    let subcommands: Vec<String> = options(command)
+        .iter()
+        .filter(|option| {
+            option.get("type").and_then(Value::as_u64)
+                == Some(u64::from(crate::interaction::SUBCOMMAND))
+        })
+        .map(|sub| format!("`/{name} {}{}`", name_of(sub), typed(sub)))
+        .collect();
+    if subcommands.is_empty() {
+        vec![format!("`/{name}{}`", typed(command))]
+    } else {
+        subcommands
+    }
 }
 
 /// What a command does: its description, or for a message command (whose description Discord
@@ -288,8 +336,8 @@ pub mod help {
     ) -> String {
         let mut lines = vec![
             "**Suhina bot**: looks up issues, pull requests and test builds, turns messages into \
-             issues for moderators and lets contributors claim work. It answers commands only and \
-             never reads messages on its own."
+             issues for moderators, posts reminders and lets contributors claim work. It answers \
+             commands only and never reads messages on its own."
                 .to_owned(),
             String::new(),
             "**Commands**".to_owned(),
@@ -389,7 +437,11 @@ mod tests {
             { "name": "help", "type": 1, "description": "Help" },
             { "name": "issue", "type": 1, "description": "An issue", "options": [{ "name": "number" }] },
             { "name": "Add as bug", "type": 3, "default_member_permissions": "0" },
+            { "name": "remind", "type": 1, "description": "R", "options": [
+                { "name": "add", "type": 1, "options": [{ "name": "date", "type": 3 }] },
+                { "name": "list", "type": 1 }] },
         ]));
+        assert!(markdown.contains("| `/remind add date:…`<br>`/remind list` |"));
         assert!(markdown.starts_with("---\n"));
         assert!(markdown.contains("| `/help` | `/help` | Everyone | Help |"));
         assert!(markdown.contains("| `/issue` | `/issue number:…` | Everyone | An issue |"));
@@ -454,6 +506,25 @@ mod tests {
                 }
             }
         );
+    }
+
+    #[test]
+    fn reminders_are_for_staff_in_the_server() {
+        let body =
+            r#"{"type":2,"data":{"name":"remind","type":1,"options":[{"name":"list","type":1}]}}"#;
+        assert_eq!(
+            route(&interaction(body), STAFF),
+            Action::Defer {
+                ephemeral: true,
+                job: Job::Remind { access: STAFF }
+            }
+        );
+        for (access, answer) in [(NOBODY, REMIND_STAFF_ONLY), (ELSEWHERE, SERVER_ONLY)] {
+            assert_eq!(
+                route(&interaction(body), access),
+                Action::Reply(reply::ephemeral(answer))
+            );
+        }
     }
 
     #[test]
@@ -570,6 +641,16 @@ mod tests {
                         .all(|c| c.is_ascii_lowercase() || c == '-' || c == '_')
                 );
                 assert!(command["description"].as_str().unwrap().chars().count() <= 100);
+                let mut options: Vec<&Value> = command["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                while let Some(option) = options.pop() {
+                    let about = option["description"].as_str().unwrap().chars().count();
+                    assert!((1..=100).contains(&about), "{name}: {option}");
+                    options.extend(option["options"].as_array().into_iter().flatten());
+                }
             } else {
                 assert!(
                     !describe(command).is_empty(),

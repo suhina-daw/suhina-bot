@@ -7,13 +7,21 @@
 //! Keys in use: `github-token` (the installation token, 50 minutes), `help-text` (`/help`'s answer, 5 minutes), `draft:<key>` (a review card's draft, 15 minutes), `tracked:<thread>` (the issue
 //! a post became), `creating:<thread or key>` (an issue being created, so it is created once),
 //! `bug-rate:<user>` (one report a minute), `interaction:<id>` (interactions already handled,
-//! 15 minutes).
+//! 15 minutes), `reminder:<id>` (a waiting reminder, sent by the Durable Object's alarm).
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use suhina_bot_core::reminder::Reminder;
 use worker::wasm_bindgen::JsValue;
 use worker::{Env, Error, Headers, Method, Request, RequestInit, Result, Stub};
+
+/// The start of every reminder's key.
+pub const REMINDERS: &str = "reminder:";
+
+pub fn reminder_key(id: &str) -> String {
+    format!("{REMINDERS}{id}")
+}
 
 /// A short random key (12 hex digits) from WebCrypto, for drafts.
 pub fn random_key() -> Result<String> {
@@ -82,6 +90,23 @@ impl Store {
         )
         .await
         .map(|_| ())
+    }
+
+    /// Keeps a reminder until its moment, when the Durable Object's alarm sends it.
+    pub async fn put_reminder(&self, reminder: &Reminder) -> Result<()> {
+        let value =
+            serde_json::to_value(reminder).map_err(|error| Error::RustError(error.to_string()))?;
+        self.call(
+            "/put",
+            &json!({ "key": reminder_key(&reminder.id), "value": value, "due_at": reminder.at }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    pub async fn reminders(&self) -> Result<Vec<Reminder>> {
+        let text = self.call("/list", &json!({ "key": REMINDERS })).await?;
+        serde_json::from_str(&text).map_err(|error| Error::RustError(error.to_string()))
     }
 
     /// Reserves `key` for `ttl_seconds` if it is free: `true` when this call got it, `false`

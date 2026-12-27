@@ -98,6 +98,23 @@ impl GitHub {
         }
     }
 
+    /// A pull request or an issue by number; `None` when there is none (or it was deleted).
+    pub async fn item(&self, number: u64) -> Result<Option<suhina_bot_core::reminder::Item>> {
+        let path = format!("/repos/{}/issues/{number}", self.repository);
+        match self.rest(Method::Get, &path, None).await {
+            Ok(answer) => suhina_bot_core::reminder::Item::from_answer(&answer)
+                .map(Some)
+                .ok_or_else(|| Error::RustError("issue answer without number or title".into())),
+            Err(Error::RustError(message))
+                if message.starts_with("GitHub answered 404")
+                    || message.starts_with("GitHub answered 410") =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Up to five open issues whose titles share words with `title`.
     pub async fn similar(&self, title: &str) -> Result<Vec<suhina_bot_core::review::Similar>> {
         let Some(query) = suhina_bot_core::review::similar_query(&self.repository, title) else {

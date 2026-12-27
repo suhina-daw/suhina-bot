@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The Suhina bot on Cloudflare Workers. Discord sends each interaction to `POST /interactions`,
-//! GitHub sends the App's webhook deliveries to `POST /github/webhook`; nothing else runs. What to
-//! answer is decided in `suhina-bot-core`; this crate does the network and the storage.
+//! GitHub sends the App's webhook deliveries to `POST /github/webhook`, and the Durable Object's
+//! alarm sends the reminders that are due; nothing else runs. What to answer is decided in
+//! `suhina-bot-core`; this crate does the network and the storage.
 
 mod body;
 mod bug;
 mod discord;
 mod discord_api;
 mod github;
+mod remind;
 mod settings;
 mod state;
 mod store;
