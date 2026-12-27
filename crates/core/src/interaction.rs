@@ -18,6 +18,9 @@ pub const MODAL_SUBMIT: u8 = 5;
 pub const CHAT_INPUT: u8 = 1;
 pub const MESSAGE: u8 = 3;
 
+/// The type of an option that is a subcommand.
+pub const SUBCOMMAND: u8 = 1;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Interaction {
     #[serde(rename = "type")]
@@ -33,6 +36,8 @@ pub struct Interaction {
     pub guild_id: Option<String>,
     /// The channel (or thread) the interaction was used in.
     pub channel_id: Option<String>,
+    /// That channel, partial: its type and, when Discord sends them, the user's permissions.
+    pub channel: Option<Value>,
     /// Present in a server: the member, with its roles.
     pub member: Option<Member>,
     /// Present in a direct message.
@@ -94,6 +99,8 @@ pub struct Data {
 #[derive(Debug, Clone, Deserialize)]
 pub struct CommandOption {
     pub name: String,
+    #[serde(rename = "type")]
+    pub kind: Option<u8>,
     pub value: Option<Value>,
     #[serde(default)]
     pub options: Vec<CommandOption>,
@@ -120,16 +127,39 @@ impl Interaction {
             .map_or(&[], |member| member.roles.as_slice())
     }
 
-    /// A string option of a slash command, by name.
-    pub fn option_str(&self, name: &str) -> Option<&str> {
+    /// The subcommand used, such as `add` in `/remind add`.
+    fn subcommand_option(&self) -> Option<&CommandOption> {
         self.data
             .as_ref()?
             .options
+            .first()
+            .filter(|option| option.kind == Some(SUBCOMMAND))
+    }
+
+    /// The name of the subcommand used; `None` for a command without them.
+    pub fn subcommand(&self) -> Option<&str> {
+        self.subcommand_option().map(|option| option.name.as_str())
+    }
+
+    /// A string option of a slash command, or of its subcommand, by name. A chosen channel is
+    /// its id.
+    pub fn option_str(&self, name: &str) -> Option<&str> {
+        let options = match self.subcommand_option() {
+            Some(subcommand) => &subcommand.options,
+            None => &self.data.as_ref()?.options,
+        };
+        options
             .iter()
             .find(|option| option.name == name)?
             .value
             .as_ref()?
             .as_str()
+    }
+
+    /// A channel chosen in an option: its type and the user's permissions there.
+    pub fn resolved_channel(&self, id: &str) -> Option<&Value> {
+        let resolved = self.data.as_ref()?.resolved.as_ref()?;
+        resolved.get("channels")?.get(id)
     }
 
     /// A field of a submitted modal by its custom id, wherever it sits: in a Label (type 18,
@@ -247,6 +277,23 @@ mod tests {
         assert_eq!(interaction.option_str("text"), Some("hi"));
         assert_eq!(interaction.option_str("number"), None);
         assert_eq!(interaction.data.unwrap().name.as_deref(), Some("issue"));
+    }
+
+    #[test]
+    fn reads_a_subcommands_options() {
+        let body = br#"{"type":2,"channel":{"id":"1","type":0},"data":{"name":"remind","type":1,
+            "options":[{"name":"add","type":1,"options":[{"name":"channel","type":7,"value":"5"}]}],
+            "resolved":{"channels":{"5":{"id":"5","type":11}}}}}"#;
+        let interaction = Interaction::parse(body).unwrap();
+        assert_eq!(interaction.subcommand(), Some("add"));
+        assert_eq!(interaction.option_str("channel"), Some("5"));
+        assert_eq!(interaction.option_str("add"), None);
+        assert_eq!(interaction.resolved_channel("5").unwrap()["type"], 11);
+        assert_eq!(interaction.resolved_channel("6"), None);
+        assert_eq!(interaction.channel.unwrap()["type"], 0);
+        let plain =
+            br#"{"type":2,"data":{"name":"x","options":[{"name":"text","type":3,"value":"a"}]}}"#;
+        assert_eq!(Interaction::parse(plain).unwrap().subcommand(), None);
     }
 
     #[test]

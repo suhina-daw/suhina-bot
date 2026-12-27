@@ -9,11 +9,13 @@
 pub mod access;
 pub mod bug;
 pub mod commands;
+pub mod date;
 pub mod error;
 pub mod forum;
 pub mod github;
 pub mod interaction;
 pub mod nightly;
+pub mod reminder;
 pub mod reply;
 pub mod review;
 pub mod verify;

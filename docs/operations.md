@@ -1,6 +1,6 @@
 ---
 description: Running the Suhina bot - resources, settings and secrets, Discord setup, deploying, rotating keys, registering commands, repository protection, logs and troubleshooting
-read_when: repository protection, ruleset, branch protection, dependabot, secret scanning, pinned actions, deploy, wrangler, secret, settings, rotate key, bot token, private key, register commands, logs, wrangler tail, interactions endpoint, Durable Object, troubleshooting, GitHub could not be reached, role IDs, guild, staff roles, bug-reports forum, Message Content intent, command permissions, REVIEW_WORDS, screenshots
+read_when: repository protection, ruleset, branch protection, dependabot, secret scanning, pinned actions, deploy, wrangler, secret, settings, rotate key, bot token, private key, register commands, logs, wrangler tail, interactions endpoint, Durable Object, troubleshooting, GitHub could not be reached, role IDs, guild, staff roles, bug-reports forum, Message Content intent, command permissions, REVIEW_WORDS, screenshots, reminder, /remind
 type: howto
 status: current
 last_verified: 2026-10-17
@@ -90,6 +90,15 @@ Get-Content path\to\key.pem -Raw | npx wrangler secret put GITHUB_APP_PRIVATE_KE
 Screenshots stay in Discord: the bot never copies them anywhere, and an issue says how many the
 report has.
 
+### Discord setup for `/remind`
+
+1. Give the bot View Channel and Send Messages (in threads: Send Messages in Threads) in the
+   channels where reminders are posted.
+2. Server Settings › Integrations › Suhina: allow `/remind` for the staff roles, as above.
+
+It needs no setting of its own: it uses `DISCORD_BOT_TOKEN`, `STAFF_ROLE_IDS`, `TRIAGE_ROLE_IDS`
+and, to read a pull request, the GitHub App.
+
 ## Deploying
 
 ```sh
@@ -178,5 +187,7 @@ Workers › suhina-bot › Logs keeps them too. Log lines hold no secrets and no
 | "This works in the Suhina server only" in Suhina's server | `DISCORD_GUILD_ID` is unset or not this server's ID |
 | `/track` says "Use /track inside a post" in a post | `BUG_REPORTS_FORUM_ID` or `FEATURE_REQUESTS_FORUM_ID` is not that forum's ID |
 | "Only moderators and contributors…" for a moderator | their role is not in `STAFF_ROLE_IDS` |
+| `/remind` says Discord did not let it post | the bot lacks View Channel or Send Messages in that channel |
+| A reminder is late, and `/remind list` says it could not be sent yet | Discord refused it: the log line `reminder:<id>` has the answer. It is tried again within 6 hours |
 | The card shows an empty text | Message Content Intent is off |
 | "the Tracked tag could not be set" | the forum has no Tracked tag, or the bot lacks Manage Posts there |

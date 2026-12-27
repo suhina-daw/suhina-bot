@@ -1,9 +1,9 @@
 # Suhina bot
 
-The Discord bot of [Suhina](https://github.com/suhina-daw/suhina-daw), the open-source clip-launching
-DAW. It looks up issues, pull requests and test builds, lets moderators turn a Discord message into
-a GitHub issue, and lets contributors claim work through Suhina's claim bot. It answers commands
-only and never reads messages on its own.
+The Discord bot of [Suhina](https://github.com/suhina-daw/suhina-daw), the open-source
+clip-launching DAW. It looks up issues, pull requests and test builds, lets moderators turn a
+Discord message into a GitHub issue, posts reminders on a date, and lets contributors claim work
+through Suhina's claim bot. It answers commands only and never reads messages on its own.
 
 A Cloudflare Worker in Rust ([workers-rs](https://github.com/cloudflare/workers-rs)) that writes to
 GitHub as the App `suhina-bot` (`suhina-bot[bot]`). The plan is

@@ -76,10 +76,15 @@ impl Discord {
     /// A message with no mentions parsed.
     pub async fn send_message(&self, channel: &str, content: &str) -> Result<Value> {
         let body = serde_json::json!({ "content": content, "allowed_mentions": { "parse": [] } });
+        self.post(channel, &body).await
+    }
+
+    /// A message with a ready body, which says itself whom it may mention (core::reminder).
+    pub async fn post(&self, channel: &str, body: &Value) -> Result<Value> {
         self.call(
             Method::Post,
             &format!("/channels/{channel}/messages"),
-            Some(&body),
+            Some(body),
         )
         .await
     }
