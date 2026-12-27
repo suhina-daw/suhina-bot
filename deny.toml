@@ -65,4 +65,9 @@ unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 
 [advisories]
-ignore = []
+ignore = [
+    # Recheck on 2027-03-29. An unmaintained notice, not a known vulnerability, and no version is
+    # without it. Only the `worker` crate brings chrono in, its latest version (0.10.0) too; the
+    # bot does not use it. Remove this as soon as `worker` drops chrono.
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; required by worker, which has no version without it. Recheck 2027-03-29." },
+]
