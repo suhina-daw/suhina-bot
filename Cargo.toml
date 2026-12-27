@@ -12,7 +12,7 @@ repository = "https://github.com/suhina-daw/suhina-bot"
 [workspace.dependencies]
 suhina-bot-core = { path = "crates/core" }
 base64 = "0.23"
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+ed25519-dalek = { version = "3", default-features = false }
 hex = "0.4"
 hmac = "0.13"
 serde = { version = "1", features = ["derive"] }
